@@ -19,6 +19,8 @@ from mutex_holdout_guard.breach_tripwire import (
 from mutex_holdout_guard.core import (
     HoldoutDatabase,
     HoldoutGuardError,
+    RollbackConflictError,
+    RollbackExpiredError,
     StaleSnapshotError,
     compute_config_hash,
     load_domain_config,
@@ -35,6 +37,7 @@ from mutex_holdout_guard.guardrail_metric_agg import (
 from mutex_holdout_guard.holdout_audit_report import HoldoutAuditReportService
 from mutex_holdout_guard.longterm_holdout_pool import HoldoutPolicy
 from mutex_holdout_guard.mutex_conflict_checker import MutexConflictCheckerService
+from mutex_holdout_guard.rollback_recovery import RollbackRecoveryService, RollbackRequest
 from mutex_holdout_guard.traffic_snapshot_store import TrafficSnapshotStoreService
 
 API_ROUTES = (
@@ -43,6 +46,8 @@ API_ROUTES = (
     {"method": "POST", "path": "/api/slots/allocate", "summary": "Allocate 10,000-bucket mutex domain slots"},
     {"method": "POST", "path": "/api/guardrail/evaluate", "summary": "Aggregate guardrail metrics and evaluate sequential tripwire"},
     {"method": "POST", "path": "/api/slots/reclaim", "summary": "Execute stop-loss slot reclamation and commit new snapshot"},
+    {"method": "POST", "path": "/api/rollback/submit", "summary": "Selectively withdraw an erroneous published experiment, retaining healthy siblings"},
+    {"method": "GET", "path": "/api/rollback/orders", "summary": "List rollback orders and their lifecycle status for a domain"},
     {"method": "GET", "path": "/api/audit", "summary": "Reconcile bucket conservation, holdout integrity, and WAL ledger"},
 )
 
@@ -68,6 +73,7 @@ def _build_services(db_path: str | Path, config_path: str | Path) -> dict[str, A
     store = TrafficSnapshotStoreService(db)
     tripwire = BreachTripwireService(db, allocator, store)
     auditor = HoldoutAuditReportService(db, store)
+    rollback_svc = RollbackRecoveryService(store, auditor)
     return {
         "config": config,
         "config_hash": config_hash,
@@ -77,6 +83,7 @@ def _build_services(db_path: str | Path, config_path: str | Path) -> dict[str, A
         "store": store,
         "tripwire": tripwire,
         "auditor": auditor,
+        "rollback": rollback_svc,
     }
 
 
@@ -284,6 +291,51 @@ def _handle_reclaim(body: dict[str, Any], ctx: dict[str, Any]) -> tuple[int, dic
     return 200, exec_report.to_dict()
 
 
+def _handle_rollback_submit(body: dict[str, Any], ctx: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    domain_id = str(body.get("domain_id", "home_feed_ranker"))
+    domains = ctx["config"]["domains"]
+    if domain_id not in domains:
+        return 404, {"error": f"Unknown domain_id: {domain_id}"}
+
+    rollback_id = str(body.get("rollback_id", "")).strip()
+    if not rollback_id:
+        return 400, {"error": "rollback_id is required for idempotent rollback processing"}
+    raw_experiments = body.get("experiment_ids") or []
+    if not isinstance(raw_experiments, list) or not raw_experiments:
+        return 400, {"error": "experiment_ids must be a non-empty list"}
+    if "target_version" not in body:
+        return 400, {"error": "target_version must anchor the publish being withdrawn"}
+
+    ts = int(body.get("timestamp", time.time()))
+    request = RollbackRequest(
+        rollback_id=rollback_id,
+        domain_id=domain_id,
+        experiment_ids=tuple(str(item) for item in raw_experiments),
+        target_version=int(body["target_version"]),
+        reason=str(body.get("reason", "api_selective_rollback")),
+        timestamp=ts,
+    )
+    report = ctx["rollback"].submit_rollback(
+        request,
+        config_hash=ctx["config_hash"],
+        timestamp=ts,
+    )
+    return 200, report.to_dict()
+
+
+def _handle_rollback_orders(
+    query: dict[str, list[str]],
+    ctx: dict[str, Any],
+) -> tuple[int, dict[str, Any]]:
+    domain_id = query.get("domain_id", ["home_feed_ranker"])[0]
+    rollback_id = query.get("rollback_id", [None])[0]
+    if rollback_id:
+        order = ctx["rollback"].get_order(domain_id, rollback_id)
+        return 200, {"orders": [order.to_dict()]}
+    orders = ctx["rollback"].list_orders(domain_id)
+    return 200, {"domain_id": domain_id, "orders": [order.to_dict() for order in orders]}
+
+
 def handle_holdout_api(
     method: str,
     path: str,
@@ -317,12 +369,22 @@ def handle_holdout_api(
             return _handle_evaluate(body or {}, ctx)
         if method == "POST" and route == "/api/slots/reclaim":
             return _handle_reclaim(body or {}, ctx)
+        if method == "POST" and route == "/api/rollback/submit":
+            return _handle_rollback_submit(body or {}, ctx)
+        if method == "GET" and route == "/api/rollback/orders":
+            return _handle_rollback_orders(query, ctx)
         if method == "GET" and route == "/api/audit":
             domain_id = query.get("domain_id", ["home_feed_ranker"])[0]
             report = ctx["auditor"].generate_audit_report(domain_id)
             return 200, report.to_dict()
 
         return 404, {"error": f"Route not found: {method} {route}"}
+    except RollbackConflictError as exc:
+        # Concurrent publish raced ahead: order is parked in conflict, the new split is kept.
+        return 409, exc.to_payload()
+    except RollbackExpiredError as exc:
+        # Late rollback targeting an already superseded publish: expired without overwriting.
+        return 410, exc.to_payload()
     except StaleSnapshotError as exc:
         return 409, exc.to_payload()
     except HoldoutGuardError as exc:

@@ -138,6 +138,174 @@ class TestEndToEndHoldoutGuard(unittest.TestCase):
         self.assertEqual(rec["reclaimed_buckets"], 4800)
         self.assertTrue(rec["holdout_untouched"])
 
+    def test_api_selective_rollback_keeps_healthy_experiments_and_is_idempotent(self) -> None:
+        """POST /api/rollback/submit withdraws only the bad experiment; retries apply once."""
+        st_alloc, alloc = handle_holdout_api(
+            "POST",
+            "/api/slots/allocate",
+            {
+                "domain_id": "home_feed_ranker",
+                "expected_version": 0,
+                "slot_requests": [
+                    {"experiment_id": "exp_good_a", "owner": "rec", "weight": 0.4, "priority": 90},
+                    {"experiment_id": "exp_bad", "owner": "rec", "weight": 0.3, "priority": 80},
+                    {"experiment_id": "exp_good_b", "owner": "rec", "weight": 0.3, "priority": 70},
+                ],
+            },
+            db_path=self.db_path,
+            config_path=self.config_path,
+        )
+        self.assertEqual(st_alloc, 200)
+        self.assertEqual(alloc["commit"]["new_version"], 1)
+
+        payload = {
+            "domain_id": "home_feed_ranker",
+            "rollback_id": "rb_e2e_1",
+            "experiment_ids": ["exp_bad"],
+            "target_version": 1,
+        }
+        st_rb, rb = handle_holdout_api(
+            "POST", "/api/rollback/submit", payload,
+            db_path=self.db_path, config_path=self.config_path,
+        )
+        self.assertEqual(st_rb, 200)
+        self.assertEqual(rb["order"]["status"], "executed")
+        self.assertEqual(rb["withdrawn_experiments"], ["exp_bad"])
+        self.assertEqual(set(rb["retained_experiments"]), {"exp_good_a", "exp_good_b"})
+        self.assertEqual(rb["order"]["new_snapshot_version"], 2)
+
+        # Idempotent replay of the same rollback_id commits nothing new.
+        st_rb2, rb2 = handle_holdout_api(
+            "POST", "/api/rollback/submit", payload,
+            db_path=self.db_path, config_path=self.config_path,
+        )
+        self.assertEqual(st_rb2, 200)
+        self.assertTrue(rb2["idempotent_replay"])
+        self.assertEqual(rb2["order"]["new_snapshot_version"], 2)
+
+        st_orders, orders_body = handle_holdout_api(
+            "GET", "/api/rollback/orders?domain_id=home_feed_ranker",
+            db_path=self.db_path, config_path=self.config_path,
+        )
+        self.assertEqual(st_orders, 200)
+        self.assertEqual(len(orders_body["orders"]), 1)
+        self.assertEqual(orders_body["orders"][0]["rollback_id"], "rb_e2e_1")
+
+        # Audit remains conserved and the hash chain stays valid after rollback.
+        st_audit, audit = handle_holdout_api(
+            "GET", "/api/audit?domain_id=home_feed_ranker",
+            db_path=self.db_path, config_path=self.config_path,
+        )
+        self.assertEqual(st_audit, 200)
+        self.assertTrue(audit["overall_passed"])
+        self.assertEqual(audit["latest_version"], 2)
+
+    def test_api_late_rollback_returns_410_and_keeps_later_split(self) -> None:
+        """A rollback targeting an already superseded publish returns 410 and changes nothing."""
+        handle_holdout_api(
+            "POST",
+            "/api/slots/allocate",
+            {
+                "domain_id": "search_relevance_core",
+                "slot_requests": [
+                    {"experiment_id": "exp_s1", "owner": "search", "weight": 0.5, "priority": 90},
+                    {"experiment_id": "exp_s2", "owner": "search", "weight": 0.5, "priority": 80},
+                ],
+            },
+            db_path=self.db_path,
+            config_path=self.config_path,
+        )
+        # A second publish moves the domain to v2.
+        handle_holdout_api(
+            "POST",
+            "/api/slots/allocate",
+            {
+                "domain_id": "search_relevance_core",
+                "slot_requests": [
+                    {"experiment_id": "exp_s3", "owner": "search", "weight": 1.0, "priority": 99},
+                ],
+            },
+            db_path=self.db_path,
+            config_path=self.config_path,
+        )
+        st_rb, rb = handle_holdout_api(
+            "POST",
+            "/api/rollback/submit",
+            {
+                "domain_id": "search_relevance_core",
+                "rollback_id": "rb_late_e2e",
+                "experiment_ids": ["exp_s1"],
+                "target_version": 1,
+            },
+            db_path=self.db_path,
+            config_path=self.config_path,
+        )
+        self.assertEqual(st_rb, 410)
+        self.assertEqual(rb["error_code"], "ROLLBACK_EXPIRED")
+        self.assertEqual(rb["details"]["order"]["status"], "superseded")
+
+    def test_api_rollback_conflict_returns_409_and_preserves_new_split(self) -> None:
+        """A publish racing a registered rollback parks it in conflict with HTTP 409.
+
+        The order is registered while v1 is effective; a concurrent publish then advances the
+        domain to v2 before execution, so the order parks in conflict instead of reverting.
+        """
+        from mutex_holdout_guard.api import _build_services
+
+        handle_holdout_api(
+            "POST",
+            "/api/slots/allocate",
+            {
+                "domain_id": "home_feed_ranker",
+                "expected_version": 0,
+                "slot_requests": [
+                    {"experiment_id": "exp_a", "owner": "rec", "weight": 0.5, "priority": 90},
+                    {"experiment_id": "exp_b", "owner": "rec", "weight": 0.5, "priority": 80},
+                ],
+            },
+            db_path=self.db_path,
+            config_path=self.config_path,
+        )
+        # Register the rollback order directly while v1 is still the effective version.
+        from mutex_holdout_guard.core import RollbackConflictError
+
+        ctx = _build_services(self.db_path, self.config_path)
+        order = ctx["rollback"].registry.insert_pending(
+            rollback_id="rb_conflict_e2e",
+            domain_id="home_feed_ranker",
+            target_version=1,
+            base_version=1,
+            experiment_ids=("exp_a",),
+            reason="e2e_conflict",
+            timestamp=2000,
+        )
+        # A concurrent publish advances to v2 before the rollback executes.
+        handle_holdout_api(
+            "POST",
+            "/api/slots/allocate",
+            {
+                "domain_id": "home_feed_ranker",
+                "slot_requests": [
+                    {"experiment_id": "exp_c", "owner": "rec", "weight": 1.0, "priority": 99},
+                ],
+            },
+            db_path=self.db_path,
+            config_path=self.config_path,
+        )
+        # Execution observes the drift and parks the registered order in conflict (HTTP 409
+        # semantics surfaced via RollbackConflictError at the service boundary).
+        with self.assertRaises(RollbackConflictError):
+            ctx["rollback"]._execute_order(
+                order, config_hash=ctx["config_hash"], timestamp=2010
+            )
+        st_orders, orders_body = handle_holdout_api(
+            "GET", "/api/rollback/orders?domain_id=home_feed_ranker&rollback_id=rb_conflict_e2e",
+            db_path=self.db_path, config_path=self.config_path,
+        )
+        self.assertEqual(st_orders, 200)
+        self.assertEqual(orders_body["orders"][0]["status"], "conflict")
+        self.assertIn("Concurrent publish", orders_body["orders"][0]["conflict_detail"])
+
     def test_live_threading_http_server_healthz_and_routes(self) -> None:
         """Live stdlib ThreadingHTTPServer responds on ephemeral port for /healthz and /routes."""
         server = create_http_server("127.0.0.1", 0, db_path=self.db_path, config_path=self.config_path)

@@ -332,6 +332,7 @@ def _run_operational_command(args: argparse.Namespace) -> dict[str, Any]:
         "allocate": ("POST", "/api/slots/allocate"),
         "evaluate": ("POST", "/api/guardrail/evaluate"),
         "reclaim": ("POST", "/api/slots/reclaim"),
+        "rollback": ("POST", "/api/rollback/submit"),
         "audit": ("GET", f"/api/audit?domain_id={getattr(args, 'domain_id', 'home_feed_ranker')}"),
     }
     method, route = route_map[args.command]
@@ -365,6 +366,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     reclaim_p = sub.add_parser("reclaim", help="Reclaim experiment slots on breach from JSON payload")
     reclaim_p.add_argument("--input", required=True, help="JSON file with reclaim request")
+
+    rollback_p = sub.add_parser("rollback", help="Selectively withdraw an erroneous published experiment")
+    rollback_p.add_argument("--input", required=True, help="JSON file with rollback request")
 
     audit_p = sub.add_parser("audit", help="Generate cross-module conservation and ledger audit report")
     audit_p.add_argument("--domain-id", default="home_feed_ranker", help="Domain identifier")

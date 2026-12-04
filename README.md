@@ -23,6 +23,7 @@
 | M5 | `src/mutex_holdout_guard/traffic_snapshot_store/` | SQLite WAL 乐观并发快照仓与配置哈希路由缓存失效 |
 | M6 | `src/mutex_holdout_guard/breach_tripwire/` | O'Brien-Fleming 序贯跌穿判定、止损单落库与自动回收槽位 |
 | M7 | `src/mutex_holdout_guard/holdout_audit_report/` | 跨模块桶守恒对账、留白历史校验与 SHA-256 哈希链审计账本 |
+| M8 | `src/mutex_holdout_guard/rollback_recovery/` | 误发布选择性撤回、撤回点恢复范围、幂等撤回单与并发发布冲突仲裁 |
 
 ## 运行方式
 
@@ -63,4 +64,6 @@ docker compose up --build
 - `POST /api/slots/allocate`：按权重与留白范围分配 10,000 桶互斥槽位并提交快照
 - `POST /api/guardrail/evaluate`：聚合护栏指标、执行序贯跌穿判定（支持 `auto_reclaim: true` 自动熔断）
 - `POST /api/slots/reclaim`：显式回收指定实验槽位并写入止损单与新版本快照
+- `POST /api/rollback/submit`：选择性撤回误发布实验（保留同批健康实验），按 `rollback_id` 幂等；`409` 并发发布冲突、`410` 晚到撤回过期
+- `GET /api/rollback/orders`：查询撤回单及其生命周期状态（`executed` / `conflict` / `superseded` / `not_found`）
 - `GET /api/audit?domain_id=home_feed_ranker`：跨模块桶守恒、留白完整性与哈希链账本对账报告

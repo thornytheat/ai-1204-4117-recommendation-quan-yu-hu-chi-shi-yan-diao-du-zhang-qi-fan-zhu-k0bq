@@ -60,6 +60,18 @@ class ConservationError(HoldoutGuardError):
     error_code = "BUCKET_CONSERVATION_ERROR"
 
 
+class RollbackConflictError(HoldoutGuardError):
+    """Raised when a rollback order is blocked by a concurrent publish or a later effective decision."""
+
+    error_code = "ROLLBACK_CONFLICT"
+
+
+class RollbackExpiredError(HoldoutGuardError):
+    """Raised when a late rollback order targets a publish superseded by later effective traffic decisions."""
+
+    error_code = "ROLLBACK_EXPIRED"
+
+
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS domain_versions (
     domain_id TEXT PRIMARY KEY,
@@ -110,6 +122,25 @@ CREATE TABLE IF NOT EXISTS audit_ledger (
     entry_hash TEXT NOT NULL,
     created_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS rollback_orders (
+    rollback_id TEXT NOT NULL,
+    domain_id TEXT NOT NULL,
+    target_version INTEGER NOT NULL,
+    base_version INTEGER NOT NULL,
+    experiment_ids_json TEXT NOT NULL,
+    status TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    conflict_detail TEXT NOT NULL,
+    new_snapshot_version INTEGER,
+    reclaimed_buckets INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (domain_id, rollback_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_rollback_orders_domain
+ON rollback_orders (domain_id, created_at);
 """
 
 
@@ -171,6 +202,11 @@ class HoldoutDatabase:
         conn = self._connect()
         try:
             conn.executescript(SCHEMA_SQL)
+            # Idempotent migration for databases created before the rollback_orders table existed.
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_rollback_orders_domain "
+                "ON rollback_orders (domain_id, created_at)"
+            )
         finally:
             conn.close()
 

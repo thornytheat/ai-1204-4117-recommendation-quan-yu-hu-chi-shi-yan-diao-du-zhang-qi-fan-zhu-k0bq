@@ -1,0 +1,57 @@
+{
+  "policy_version": "2026.12.v1",
+  "total_buckets": 10000,
+  "domains": {
+    "home_feed_ranker": {
+      "domain_id": "home_feed_ranker",
+      "description": "Homepage personalized feed recall and rerank mutually-exclusive layer",
+      "hash_salt": "salt_home_feed_2026_q4",
+      "holdout_buckets": 500,
+      "holdout_start": 0,
+      "holdout_end": 500,
+      "min_sample_size": 30,
+      "sequential_alpha": 0.01,
+      "consecutive_windows_to_trip": 2,
+      "guardrails": {
+        "gmv_per_impression": {
+          "max_relative_drop": 0.035,
+          "min_z_score": -2.33,
+          "direction": "higher_is_better"
+        },
+        "checkout_cvr": {
+          "max_relative_drop": 0.04,
+          "min_z_score": -2.33,
+          "direction": "higher_is_better"
+        },
+        "p99_latency_ms": {
+          "max_relative_drop": 0.15,
+          "min_z_score": -2.58,
+          "direction": "lower_is_better"
+        }
+      }
+    },
+    "search_relevance_core": {
+      "domain_id": "search_relevance_core",
+      "description": "Search query rewrite and semantic ranking mutually-exclusive layer",
+      "hash_salt": "salt_search_rel_2026_q4",
+      "holdout_buckets": 400,
+      "holdout_start": 0,
+      "holdout_end": 400,
+      "min_sample_size": 25,
+      "sequential_alpha": 0.01,
+      "consecutive_windows_to_trip": 2,
+      "guardrails": {
+        "order_per_search": {
+          "max_relative_drop": 0.03,
+          "min_z_score": -2.33,
+          "direction": "higher_is_better"
+        },
+        "zero_result_rate": {
+          "max_relative_drop": 0.05,
+          "min_z_score": -2.58,
+          "direction": "lower_is_better"
+        }
+      }
+    }
+  }
+}

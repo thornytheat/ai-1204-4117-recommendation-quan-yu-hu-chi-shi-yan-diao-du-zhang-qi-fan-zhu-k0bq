@@ -1,0 +1,13 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mutex-holdout-guard"
+version = "0.1.0"
+description = "E-commerce recommendation mutually-exclusive experiment domain scheduler, long-term reverse holdout isolator, and guardrail breach tripwire."
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+mutex-holdout-guard = "mutex_holdout_guard.cli:main"

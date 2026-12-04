@@ -1,0 +1,48 @@
+{
+  "domain_id": "home_feed_ranker",
+  "decision_ts": 1733290000,
+  "expected_version": 0,
+  "holdout_policy": {
+    "domain_id": "home_feed_ranker",
+    "holdout_start": 0,
+    "holdout_end": 500,
+    "hash_salt": "salt_home_feed_2026_q4",
+    "cohort_epoch": "2026Q4_longterm_holdout",
+    "cutoff_ts": 1733290000
+  },
+  "slot_requests": [
+    {
+      "experiment_id": "exp_two_tower_v4",
+      "owner": "rec_retrieval",
+      "weight": 0.35,
+      "priority": 90,
+      "frozen": true
+    },
+    {
+      "experiment_id": "exp_din_rerank_v2",
+      "owner": "rec_ranking",
+      "weight": 0.40,
+      "priority": 80,
+      "frozen": false
+    },
+    {
+      "experiment_id": "exp_diversity_mmr",
+      "owner": "rec_merchandising",
+      "weight": 0.25,
+      "priority": 70,
+      "frozen": false
+    }
+  ],
+  "exposure_events": [
+    {"user_id": "u_1001", "event_ts": 1733288100, "metric_value": 12.4, "converted": 1},
+    {"user_id": "u_1002", "event_ts": 1733288200, "metric_value": 0.0, "converted": 0},
+    {"user_id": "u_1003", "event_ts": 1733288500, "metric_value": 24.8, "converted": 1},
+    {"user_id": "u_1004", "event_ts": 1733289100, "metric_value": 8.9, "converted": 1},
+    {"user_id": "u_1005", "event_ts": 1733289400, "metric_value": 0.0, "converted": 0},
+    {"user_id": "u_1006", "event_ts": 1733289900, "metric_value": 19.2, "converted": 1}
+  ],
+  "guardrail_observations": [
+    {"experiment_id": "exp_din_rerank_v2", "arm": "control", "metric_name": "gmv_per_impression", "values": [10.2, 10.5, 9.8, 10.1, 10.4, 10.0, 10.3, 9.9, 10.2, 10.1, 10.4, 9.7, 10.6, 10.0, 10.2, 10.3, 10.1, 9.9, 10.5, 10.2, 10.0, 10.3, 10.1, 10.4, 9.8, 10.2, 10.1, 10.3, 10.0, 10.2], "conversions": 18, "exposures": 30},
+    {"experiment_id": "exp_din_rerank_v2", "arm": "treatment", "metric_name": "gmv_per_impression", "values": [10.4, 10.6, 10.1, 10.3, 10.5, 10.2, 10.4, 10.0, 10.5, 10.3, 10.6, 10.2, 10.7, 10.1, 10.4, 10.5, 10.2, 10.1, 10.6, 10.3, 10.2, 10.5, 10.4, 10.6, 10.0, 10.3, 10.2, 10.5, 10.2, 10.4], "conversions": 20, "exposures": 30}
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "domain_id": "home_feed_ranker",
+  "experiment_id": "exp_din_rerank_v2",
+  "metric_name": "gmv_per_impression",
+  "window_index": 2,
+  "total_windows": 4,
+  "previous_breach_streak": 1,
+  "control": {
+    "values": [10.4, 10.6, 10.1, 10.5, 10.3, 10.2, 10.5, 10.4, 10.3, 10.6, 10.2, 10.5, 10.3, 10.4, 10.1, 10.5, 10.2, 10.4, 10.6, 10.3, 10.4, 10.2, 10.5, 10.3, 10.4, 10.5, 10.2, 10.3, 10.4, 10.6, 10.3, 10.5],
+    "conversions": 22,
+    "exposures": 32
+  },
+  "treatment": {
+    "values": [8.6, 8.8, 8.5, 8.9, 8.7, 8.4, 8.6, 8.8, 8.5, 8.7, 8.9, 8.6, 8.5, 8.7, 8.8, 8.4, 8.6, 8.7, 8.5, 8.8, 8.6, 8.7, 8.4, 8.8, 8.6, 8.5, 8.7, 8.6, 8.8, 8.5, 8.7, 8.6],
+    "conversions": 12,
+    "exposures": 32
+  }
+}
